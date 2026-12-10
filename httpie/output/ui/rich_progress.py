@@ -28,7 +28,11 @@ class BaseDisplay:
         return self.env.rich_error_console
 
     def _print_summary(
-        self, is_finished: bool, observed_steps: int, time_spent: float
+        self,
+        is_finished: bool,
+        observed_steps: int,
+        time_spent: float,
+        resumed_from: float = 0,
     ):
         from rich import filesize
 
@@ -38,7 +42,12 @@ class BaseDisplay:
             verb = 'Interrupted'
 
         total_size = filesize.decimal(observed_steps)
-        avg_speed = filesize.decimal(observed_steps / time_spent)
+        # Only the bytes transferred during this run count towards the
+        # speed; a resumed download starts at `resumed_from`, and
+        # `time_spent` covers this run only.
+        avg_speed = filesize.decimal(
+            max(observed_steps - resumed_from, 0) / time_spent
+        )
 
         minutes, seconds = divmod(time_spent, 60)
         hours, minutes = divmod(int(minutes), 60)
@@ -63,7 +72,7 @@ class StatusDisplay(BaseDisplay):
     def start(
         self, *, total: Optional[float], at: float, description: str
     ) -> None:
-        self.observed = at
+        self.observed = self.resumed_from = at
         self.description = (
             f'[progress.description]{description}[/progress.description]'
         )
@@ -91,6 +100,7 @@ class StatusDisplay(BaseDisplay):
                 is_finished=True,
                 observed_steps=self.observed,
                 time_spent=time_spent,
+                resumed_from=self.resumed_from,
             )
 
 
@@ -107,6 +117,7 @@ class ProgressDisplay(BaseDisplay):
         )
 
         assert total is not None
+        self.resumed_from = at
         self.console.print(f'[progress.description]{description}')
         self.progress_bar = Progress(
             '[',
@@ -138,4 +149,5 @@ class ProgressDisplay(BaseDisplay):
                 is_finished=task.finished,
                 observed_steps=task.completed,
                 time_spent=time_spent,
+                resumed_from=self.resumed_from,
             )
