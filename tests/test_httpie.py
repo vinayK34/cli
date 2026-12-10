@@ -285,6 +285,51 @@ def test_headers_preserve_prepared_headers(httpbin_both):
     assert r.json['headers']['Content-Length'] == '3'
 
 
+@pytest.mark.parametrize('headers', [
+    # <https://github.com/httpie/cli/issues/1640>: a single custom header
+    # used to drop `Content-Type` (and others) on some multidict versions.
+    ['header1: xyz'],
+    ['header1: xyz', 'header2: abc'],
+    ['header1: xyz', 'header1: abc'],
+])
+def test_headers_custom_keep_json_content_type(headers):
+    r = http('--offline', '--print=H', 'POST', 'example.org',
+             *headers, 'x=1')
+    assert 'Content-Type: application/json' in r
+    assert 'Accept: application/json, */*;q=0.5' in r
+    assert 'User-Agent: HTTPie/' in r
+    assert 'Content-Length: 10' in r
+    for header in headers:
+        assert header in r
+
+
+def test_apply_missing_repeated_headers_keeps_all_headers():
+    import requests
+    from httpie.cli.dicts import HTTPHeadersDict
+    from httpie.client import apply_missing_repeated_headers
+
+    original = HTTPHeadersDict()
+    original.add('User-Agent', 'HTTPie')
+    original.add('Accept', '*/*')
+    original.add('Content-Type', 'application/json')
+    original.add('header1', 'xyz')
+    original.add('Foo', 'bar')
+    original.add('Foo', 'baz')
+    prepared = requests.Request(
+        'POST', 'http://example.org', headers=dict(original), data='{}'
+    ).prepare()
+    prepared.headers['Content-Type'] = 'text/plain'  # overridden on the way
+
+    apply_missing_repeated_headers(original, prepared)
+
+    assert prepared.headers.getall('Foo') == ['bar', 'baz']
+    assert prepared.headers.getall('Content-Type') == ['text/plain']
+    assert prepared.headers['User-Agent'] == 'HTTPie'
+    assert prepared.headers['Accept'] == '*/*'
+    assert prepared.headers['header1'] == 'xyz'
+    assert prepared.headers['Content-Length'] == '2'
+
+
 @pytest.mark.parametrize('pretty', ['format', 'none'])
 def test_headers_multiple_headers_representation(httpbin_both, pretty):
     r = http('--offline', '--pretty', pretty, 'example.org',
