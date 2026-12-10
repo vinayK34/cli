@@ -238,26 +238,29 @@ def apply_missing_repeated_headers(
     ones. This allows the requests to be prepared as usual, and then later
     merged with headers that are specified multiple times."""
 
-    new_headers = HTTPHeadersDict(prepared_request.headers)
+    # Build the new headers from scratch instead of mutating a copy with
+    # `popone()` + `update()`: that sequence is broken in some `multidict`
+    # releases (e.g. 6.5.0), where it silently drops unrelated headers.
+    # See <https://github.com/httpie/cli/issues/1640>
+    kept_items = []
+    repeated_items = []
     for prepared_name, prepared_value in prepared_request.headers.items():
-        if prepared_name not in original_headers:
-            continue
+        original_items = [
+            (name, value)
+            for name, value in original_headers.items()
+            if name.casefold() == prepared_name.casefold()
+        ]
+        if original_items and prepared_value in [
+            value for _, value in original_items
+        ]:
+            repeated_items.extend(original_items)
+        else:
+            # Either not set by the user, or overridden on the way
+            # (the current value is not among the initial values),
+            # so we should preserve it.
+            kept_items.append((prepared_name, prepared_value))
 
-        original_keys, original_values = zip(*filter(
-            lambda item: item[0].casefold() == prepared_name.casefold(),
-            original_headers.items()
-        ))
-
-        if prepared_value not in original_values:
-            # If the current value is not among the initial values
-            # set for this field, then it means that this field got
-            # overridden on the way, and we should preserve it.
-            continue
-
-        new_headers.popone(prepared_name)
-        new_headers.update(zip(original_keys, original_values))
-
-    prepared_request.headers = new_headers
+    prepared_request.headers = HTTPHeadersDict(kept_items + repeated_items)
 
 
 def make_default_headers(args: argparse.Namespace) -> HTTPHeadersDict:
